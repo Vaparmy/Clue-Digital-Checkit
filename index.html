@@ -963,6 +963,10 @@ html[data-skin] .hm-inner .sub{color:var(--ds-muted)}
 @media (max-width:520px){.devs{grid-template-columns:1fr}.dev{flex-direction:row;flex-wrap:wrap;text-align:left;padding:16px;column-gap:14px}.dev small{flex-basis:100%;padding-left:48px;margin-top:-6px}}
 .devlink{all:unset;cursor:pointer;margin:-2px auto 4px;padding:5px 14px;border-radius:999px;border:1px solid var(--ds-line2,rgba(255,255,255,.2));color:var(--ds-muted,#ccc);font:500 13px var(--ds-font,sans-serif)}
 .devlink b{color:var(--ds-text,#fff)}
+.devlink{display:inline-flex;align-items:center;gap:6px;background:var(--ds-field,rgba(0,0,0,.4));border-color:var(--ds-line,rgba(255,255,255,.3))}
+.devlink:hover{border-color:#E7B850;color:var(--ds-text,#fff)}
+.devlink::before{content:"\2190";color:var(--ds-head,#d7b66b)}
+.dev[aria-pressed="true"]{border-color:#E7B850;box-shadow:var(--ds-shadow,none),0 0 22px var(--ds-glow,transparent)}
 .devlink:focus-visible{outline:2px solid #E7B850;outline-offset:2px}
 
 /* Phone: bigger tap targets in the compact layout */
@@ -1312,7 +1316,8 @@ let S,CARDS,A,D,F,tab='notebook',armed=null,editId=null;
 const undoStack=[];
 function snap(){undoStack.push(JSON.stringify(S));if(undoStack.length>30)undoStack.shift()}
 let toastT=0;
-function toast(msg,canUndo=true){const t=$('#toast');$('#toast-msg').textContent=msg;$('#toast-undo').hidden=!canUndo||!undoStack.length;t.hidden=false;t.classList.remove('show');void t.offsetWidth;t.classList.add('show');clearTimeout(toastT);toastT=setTimeout(()=>{t.classList.remove('show');setTimeout(()=>t.hidden=true,300)},6000)}
+let toastUndo=null;
+function toast(msg,canUndo=true,onUndo=null){const t=$('#toast');toastUndo=onUndo;$('#toast-msg').textContent=msg;$('#toast-undo').hidden=onUndo?false:!canUndo||!undoStack.length;t.hidden=false;t.classList.remove('show');void t.offsetWidth;t.classList.add('show');clearTimeout(toastT);toastT=setTimeout(()=>{t.classList.remove('show');setTimeout(()=>t.hidden=true,300)},6000)}
 
 function makeCards(cats){const out=[];cats.forEach((a,k)=>a.forEach(n=>out.push({name:n,cat:k})));return out}
 
@@ -1408,7 +1413,8 @@ document.addEventListener('click',ev=>{
   const db=ev.target.closest('[data-delcase]');if(!db)return;
   const id=db.dataset.delcase;
   if(delArmed!==id){delArmed=id;document.querySelectorAll('.cases-box').forEach(b=>b.innerHTML=casesHTML());return}
-  delArmed=null;saveCases(loadCases().filter(c=>c.id!==id));document.querySelectorAll('.cases-box').forEach(b=>b.innerHTML=casesHTML());
+  delArmed=null;const before=loadCases();saveCases(before.filter(c=>c.id!==id));const redraw=()=>document.querySelectorAll('.cases-box').forEach(b=>b.innerHTML=casesHTML());redraw();
+  toast('Saved case deleted',true,()=>{saveCases(before);redraw();toast('Case restored',false)});
 });
 function commit(){save();A=analyzeProblem(buildProblem(),SAMPLES);storeCase();renderAll()}
 
@@ -1656,10 +1662,12 @@ let noteFor=null;
 function openNote(c){noteFor=CARDS[c].name;$('#nd-title').textContent=noteFor;$('#nd-text').value=(S.notes||{})[noteFor]||'';$('#notedlg').hidden=false;$('#nd-text').focus()}
 $('#notedlg').addEventListener('click',ev=>{
   const b=ev.target.closest('[data-nd]');if(!b&&ev.target.id!=='notedlg')return;
-  const act=b?b.dataset.nd:'cancel';S.notes=S.notes||{};
+  const act=b?b.dataset.nd:'save';S.notes=S.notes||{};
+  const had=act==='del'&&!!S.notes[noteFor];if(had)snap();
   if(act==='save'){const v=$('#nd-text').value.trim();if(v)S.notes[noteFor]=v;else delete S.notes[noteFor]}
   if(act==='del')delete S.notes[noteFor];
   $('#notedlg').hidden=true;if(act!=='cancel'){save();storeCase();renderGrid()}
+  if(had)toast('Note deleted');
 });
 $('#grid').addEventListener('keydown',ev=>{const n=ev.target.closest('[data-note]');if(n&&(ev.key==='Enter'||ev.key===' ')){ev.preventDefault();openNote(+n.dataset.note)}});
 $('#case-notes').addEventListener('input',ev=>{S.caseNotes=ev.target.value;save();clearTimeout(window._cnT);window._cnT=setTimeout(storeCase,600)});
@@ -1904,7 +1912,7 @@ function renderModal(anim){
 }
 $('#tab-table').addEventListener('click',ev=>{const b=ev.target.closest('[data-o]');if(!b)return;b.classList.add('picked');setTimeout(()=>{b.classList.remove('picked');openHand(b.dataset.o==='env'?'env':+b.dataset.o)},still()?0:220)});
 document.addEventListener('click',ev=>{if(ev.target.closest('[data-why]'))openHand('env')});
-$('#toast-undo').addEventListener('click',()=>{if(!undoStack.length)return;S=JSON.parse(undoStack.pop());CARDS=makeCards(S.cats);F=null;editId=null;commit();toast('Undone',false)});
+$('#toast-undo').addEventListener('click',()=>{if(toastUndo){const f=toastUndo;toastUndo=null;f();return}if(!undoStack.length)return;S=JSON.parse(undoStack.pop());CARDS=makeCards(S.cats);F=null;editId=null;commit();toast('Undone',false)});
 $('#hmodal').addEventListener('click',ev=>{if(ev.target.closest('[data-close]')||ev.target.id==='hmodal')closeHand()});
 document.addEventListener('keydown',e=>{if(e.key==='Escape'){if(hm!==null)closeHand();$('#notedlg').hidden=true}});
 
@@ -1938,7 +1946,7 @@ function renderFlow(){
   if(fstep==='device'){st.innerHTML=deviceStepHTML();st.querySelector('.dev').focus()}
   else if(fstep==='game'){
     const dv=(DEVICES.find(x=>x[0]===getDevice())||DEVICES[2])[1];
-    st.innerHTML=`<div class="fstep">${fprog(0)}<button type="button" class="devlink" data-f="device">Playing on: <b>${dv}</b> · Change</button><h2 id="flow-title">What are we playing?</h2><p class="sub">Pick your game to start a new case.</p>
+    st.innerHTML=`<div class="fstep">${fprog(0)}<button type="button" class="devlink" data-f="device">Playing on <b>${dv}</b> · Change device</button><h2 id="flow-title">What are we playing?</h2><p class="sub">Pick your game to start a new case.</p>
       <div class="games">
         ${Object.keys(EDITIONS).map(k=>`<button type="button" class="game g-${k}" data-game="${k}"><span class="art"></span><b>${k==='hp'?'Harry Potter':'Clue'}</b><small>${esc(EDITIONS[k].blurb)}</small><span class="gmeta">${EDITIONS[k].cats.map(a=>a.length).join(' · ')} cards</span></button>`).join('')}
       </div>${S.example?'':'<button type="button" class="btn ghost" data-f="continue">Continue current game</button>'}
@@ -2032,6 +2040,7 @@ function startFromFlow(){
 }
 flow.addEventListener('click',ev=>{const dv=ev.target.closest('[data-fdev]');if(dv){setDevice(dv.dataset.fdev);fstep='game';renderFlow();return}
   if(ev.target.closest('[data-f="device"]')){fstep='device';renderFlow();return}
+  if(ev.target.closest('[data-f="devback"]')){fstep='game';renderFlow();return}
   const g=ev.target.closest('[data-game]');if(g){if(!g.classList.contains('chosen'))pickGame(g.dataset.game,g);return}
   const c=ev.target.closest('[data-fcard]');
   if(c){const n=c.dataset.fcard;if(D.mine.has(n))D.mine.delete(n);else D.mine.add(n);c.setAttribute('aria-pressed',String(D.mine.has(n)));
@@ -2065,8 +2074,18 @@ function setDevice(d){document.documentElement.dataset.device=d;try{localStorage
 const devIcon=svg=>`<svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${svg}</svg>`;
 function deviceStepHTML(){const g=getDevice()||guessDevice();
   return `<div class="fstep"><h2 id="flow-title">What are you playing on?</h2><p class="sub">The notebook sizes itself for your screen. You can change this later in Setup.</p>
-  <div class="devs">${DEVICES.map(([k,l,d,i])=>`<button type="button" class="dev${k===g?' sug':''}" data-fdev="${k}">${devIcon(i)}<b>${l}</b><small>${d}</small>${k===g?'<em>Suggested</em>':''}</button>`).join('')}</div></div>`}
+  <div class="devs">${DEVICES.map(([k,l,d,i])=>`<button type="button" class="dev${k===g?' sug':''}" data-fdev="${k}" aria-pressed="${k===getDevice()}">${devIcon(i)}<b>${l}</b><small>${d}</small>${k===getDevice()?'<em>Current</em>':k===g&&!getDevice()?'<em>Suggested</em>':''}</button>`).join('')}</div>
+  ${getDevice()?'<div class="fnav"><button type="button" class="btn ghost" data-f="devback">Back</button></div>':''}</div>`}
 document.addEventListener('click',ev=>{const b=ev.target.closest('[data-dev]');if(b)setDevice(b.dataset.dev)});
+
+window.appBack=function(){
+  if(!$('#notedlg').hidden){$('#notedlg [data-nd="save"]').click();return 1}
+  if(hm!==null){closeHand();return 1}
+  if(!flow.hidden){const b=flow.querySelector('[data-f="back"],[data-f="devback"]');if(b){b.click();return 1}
+    if(fstep==='game'){if(S.example){fstep='device';renderFlow()}else closeFlow();return 1}
+    return 0}
+  const t=document.querySelector('.dock button[aria-selected="true"]');if(t&&t.dataset.tab!=='notebook'){$('#t-notebook').click();return 1}
+  return 0};
 
 /* ---------- Theme ---------- */
 function applySkin(s){
